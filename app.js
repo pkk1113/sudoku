@@ -1,0 +1,102 @@
+import { createWorker } from 'tesseract.js';
+
+const board = Array.from({ length: 81 }, () => ({ value: null, given: false, notes: new Set() }));
+let selected = 0;
+let mode = 'value';
+const boardEl = document.querySelector('#board');
+const statusEl = document.querySelector('#importStatus');
+
+function peers(index) {
+  const row = Math.floor(index / 9), col = index % 9;
+  const boxRow = Math.floor(row / 3) * 3, boxCol = Math.floor(col / 3) * 3;
+  return [...new Set([...Array(9).keys().map(n => row * 9 + n), ...Array(9).keys().map(n => n * 9 + col), ...Array.from({ length: 9 }, (_, n) => (boxRow + Math.floor(n / 3)) * 9 + boxCol + (n % 3))])].filter(i => i !== index);
+}
+function conflicts(index) { const v = board[index].value; return v && peers(index).some(i => board[i].value === v); }
+function fillCandidates() {
+  board.forEach((cell, index) => {
+    if (cell.value) return;
+    const used = new Set(peers(index).map(i => board[i].value).filter(Boolean));
+    cell.notes = new Set(Array.from({ length: 9 }, (_, i) => i + 1).filter(n => !used.has(n)));
+  });
+}
+function render() {
+  boardEl.replaceChildren();
+  const selectedValue = board[selected].value;
+  const highlighted = new Set();
+  if (selectedValue) board.forEach((cell, index) => { if (cell.value === selectedValue) { highlighted.add(index); peers(index).forEach(peer => highlighted.add(peer)); } });
+  board.forEach((cell, index) => {
+    const related = highlighted.has(index);
+    const el = document.createElement('button'); el.type = 'button'; el.className = `cell${cell.given ? ' given' : ''}${related ? ' related' : ''}${index === selected ? ' selected' : ''}${conflicts(index) ? ' conflict' : ''}`;
+    el.setAttribute('role', 'gridcell'); el.setAttribute('aria-label', `${Math.floor(index / 9) + 1}행 ${index % 9 + 1}열`);
+    if (cell.value) el.textContent = cell.value;
+    else { const notes = document.createElement('div'); notes.className = 'notes'; for (const n of [7, 8, 9, 4, 5, 6, 1, 2, 3]) { const note = document.createElement('span'); note.className = 'note'; note.textContent = cell.notes.has(n) ? n : ''; notes.append(note); } el.append(notes); }
+    el.addEventListener('click', () => { selected = index; render(); }); boardEl.append(el);
+  });
+  const cell = board[selected];
+  document.querySelector('#selectionHint').textContent = cell.given ? '고정된 숫자입니다' : `${Math.floor(selected / 9) + 1}행 ${selected % 9 + 1}열 · ${mode === 'value' ? '확정 숫자 입력' : '후보수 토글'}`;
+  document.querySelector('#valueMode').classList.toggle('active', mode === 'value'); document.querySelector('#noteMode').classList.toggle('active', mode === 'note');
+}
+function enter(digit) {
+  const cell = board[selected]; if (cell.given) return;
+  if (mode === 'note') { if (!cell.value) cell.notes.has(digit) ? cell.notes.delete(digit) : cell.notes.add(digit); }
+  else { cell.value = digit; cell.notes.clear(); peers(selected).forEach(i => board[i].notes.delete(digit)); }
+  render();
+}
+function erase() { const cell = board[selected]; if (cell.given) return; cell.value = null; cell.notes.clear(); render(); }
+function loadGrid(raw) {
+  const digits = raw.replace(/[Oo]/g, '0').match(/[0-9.]/g) || [];
+  if (digits.length !== 81) { statusEl.textContent = `숫자/빈칸이 ${digits.length}개입니다. 81개가 필요합니다.`; return false; }
+  digits.forEach((char, i) => { board[i] = { value: /^[1-9]$/.test(char) ? +char : null, given: /^[1-9]$/.test(char), notes: new Set() }; }); fillCandidates(); selected = board.findIndex(c => !c.given); if (selected < 0) selected = 0; statusEl.textContent = '불러왔습니다. 입력된 숫자는 고정되고 후보수가 자동으로 채워졌습니다.'; render(); return true;
+}
+document.querySelector('#loadTextButton').addEventListener('click', () => loadGrid(document.querySelector('#gridInput').value));
+document.querySelector('#clearButton').addEventListener('click', () => { board.forEach((_, i) => board[i] = { value:null, given:false, notes:new Set() }); selected = 0; statusEl.textContent = '초기화했습니다.'; render(); });
+document.querySelector('#valueMode').addEventListener('click', () => { mode = 'value'; render(); }); document.querySelector('#noteMode').addEventListener('click', () => { mode = 'note'; render(); });
+document.querySelectorAll('[data-digit]').forEach(button => button.addEventListener('click', () => enter(+button.dataset.digit)));
+document.querySelector('#eraseButton').addEventListener('click', erase);
+document.addEventListener('keydown', event => { if (document.activeElement?.tagName === 'TEXTAREA') return; const k = event.key; const moves = { ArrowLeft:[0,-1], a:[0,-1], ArrowRight:[0,1], d:[0,1], ArrowUp:[-1,0], w:[-1,0], ArrowDown:[1,0], s:[1,0] }; if (k in moves) { event.preventDefault(); const [dy, dx] = moves[k], row = Math.floor(selected / 9), col = selected % 9; selected = ((row + dy + 9) % 9) * 9 + ((col + dx + 9) % 9); render(); } else if (/^[1-9]$/.test(k)) { event.preventDefault(); enter(+k); } else if (k === 'Backspace' || k === 'Delete') { event.preventDefault(); erase(); } else if (k === 'q') { mode = mode === 'value' ? 'note' : 'value'; render(); } });
+function findGridLines(canvas) {
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  const { width, height } = canvas, pixels = context.getImageData(0, 0, width, height).data;
+  const collect = (vertical) => {
+    const major = vertical ? width : height, minor = vertical ? height : width, scores = [];
+    for (let a = 0; a < major; a++) { let dark = 0; for (let b = 0; b < minor; b++) { const offset = (vertical ? b * width + a : a * width + b) * 4; if (pixels[offset] + pixels[offset + 1] + pixels[offset + 2] < 700) dark++; } if (dark > minor * .35) scores.push(a); }
+    const groups = []; scores.forEach(point => { const previous = groups.at(-1); if (previous && point <= previous.at(-1) + 1) previous.push(point); else groups.push([point]); });
+    const centers = groups.map(group => (group[0] + group.at(-1)) / 2);
+    for (let start = 0; start <= centers.length - 10; start++) { const lines = centers.slice(start, start + 10), gaps = lines.slice(1).map((line, i) => line - lines[i]); if (Math.min(...gaps) > 8 && Math.max(...gaps) / Math.min(...gaps) < 1.35) return lines; }
+    return null;
+  };
+  const columns = collect(true), rows = collect(false);
+  return columns && rows ? { columns, rows } : null;
+}
+async function recognizeFixedDigits(file, initialWords = []) {
+  const bitmap = await createImageBitmap(file), source = document.createElement('canvas'); source.width = bitmap.width; source.height = bitmap.height; source.getContext('2d').drawImage(bitmap, 0, 0);
+  const grid = findGridLines(source); if (!grid) throw new Error('9×9 격자를 찾지 못했습니다');
+  const cells = Array(81).fill('.'), originalCellHeight = (grid.rows[9] - grid.rows[0]) / 9;
+  for (const word of initialWords) { if (!word.bbox) continue; const text = String(word.text), digits = [...text].filter(char => /[1-9]/.test(char)), height = word.bbox.y1 - word.bbox.y0; if (!digits.length || height < originalCellHeight * .32) continue; digits.forEach((digit, order) => { const x = word.bbox.x0 + (order + .5) * (word.bbox.x1 - word.bbox.x0) / text.length, y = (word.bbox.y0 + word.bbox.y1) / 2, col = grid.columns.findIndex((line, i) => i < 9 && x >= line && x < grid.columns[i + 1]), row = grid.rows.findIndex((line, i) => i < 9 && y >= line && y < grid.rows[i + 1]); if (row >= 0 && col >= 0) cells[row * 9 + col] = digit; }); }
+  const tile = 100, gap = 20, sheet = document.createElement('canvas'); sheet.width = sheet.height = 9 * (tile + gap); const context = sheet.getContext('2d'); context.fillStyle = 'white'; context.fillRect(0, 0, sheet.width, sheet.height);
+  for (let row = 0; row < 9; row++) for (let col = 0; col < 9; col++) { const left = grid.columns[col], top = grid.rows[row], cellWidth = grid.columns[col + 1] - left, cellHeight = grid.rows[row + 1] - top, cropWidth = cellWidth * .56, cropHeight = cellHeight * .56; context.drawImage(source, left + (cellWidth - cropWidth) / 2, top + (cellHeight - cropHeight) / 2, cropWidth, cropHeight, col * (tile + gap), row * (tile + gap), tile, tile); }
+  const blob = await new Promise(resolve => sheet.toBlob(resolve, 'image/png')); const { data: { words = [] } } = await worker.recognize(blob, {}, { tessedit_pageseg_mode: '11', tessedit_char_whitelist: '123456789' });
+  for (const word of words) { const text = String(word.text), digits = [...text].filter(char => /[1-9]/.test(char)), height = word.bbox.y1 - word.bbox.y0; if (!digits.length || height < 36) continue; digits.forEach((digit, order) => { const x = word.bbox.x0 + (order + .5) * (word.bbox.x1 - word.bbox.x0) / text.length, y = (word.bbox.y0 + word.bbox.y1) / 2, col = Math.floor(x / (tile + gap)), row = Math.floor(y / (tile + gap)); if (row >= 0 && row < 9 && col >= 0 && col < 9 && cells[row * 9 + col] === '.') cells[row * 9 + col] = digit; }); }
+  return cells.join('');
+}
+async function prepareOcrImage(file) {
+  const bitmap = await createImageBitmap(file), canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
+  const context = canvas.getContext('2d', { willReadFrequently: true }); context.drawImage(bitmap, 0, 0); const image = context.getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < image.data.length; i += 4) { const dark = image.data[i] + image.data[i + 1] + image.data[i + 2] < 530 ? 0 : 255; image.data[i] = image.data[i + 1] = image.data[i + 2] = dark; image.data[i + 3] = 255; }
+  context.putImageData(image, 0, 0); return new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+}
+async function recognizeImage(file) {
+  statusEl.textContent = '이미지에서 숫자를 읽는 중… (처음 한 번은 조금 걸립니다)';
+  let worker;
+  try {
+    const preparedImage = await prepareOcrImage(file);
+    worker = await createWorker('eng', 1, { workerPath: new URL('ocr/worker.min.js', document.baseURI).href, corePath: new URL('ocr/core', document.baseURI).href, langPath: new URL('ocr/lang', document.baseURI).href, workerBlobURL: false, logger: message => { if (message.status === 'recognizing text') statusEl.textContent = `숫자 인식 중… ${Math.round(message.progress * 100)}%`; } });
+    const { data: { text, words } } = await worker.recognize(preparedImage || file, {}, { tessedit_char_whitelist: '0123456789.' });
+    document.querySelector('#gridInput').value = text;
+    if (!loadGrid(text)) { const fixedDigits = await recognizeFixedDigits(file, words); document.querySelector('#gridInput').value = fixedDigits; if (!loadGrid(fixedDigits)) statusEl.textContent = '격자에서 숫자 위치를 정리하지 못했습니다. 퍼즐 부분만 잘라 붙여넣어 주세요.'; }
+  } catch (error) { statusEl.textContent = `이미지 인식에 실패했습니다. (${error.message || '알 수 없는 오류'})`; }
+  finally { if (worker) await worker.terminate(); }
+}
+document.addEventListener('paste', event => { const image = [...event.clipboardData.items].find(item => item.type.startsWith('image/')); if (image) { event.preventDefault(); recognizeImage(image.getAsFile()); return; } const text = event.clipboardData.getData('text/plain'); if (text && document.activeElement?.tagName !== 'TEXTAREA') { event.preventDefault(); document.querySelector('#gridInput').value = text; loadGrid(text); } });
+document.querySelector('#pasteButton').addEventListener('click', async () => { try { const items = await navigator.clipboard.read(); const image = items.flatMap(item => item.types.filter(type => type.startsWith('image/')).map(type => ({ item, type })))[0]; if (image) recognizeImage(await image.item.getType(image.type)); else { const text = await navigator.clipboard.readText(); document.querySelector('#gridInput').value = text; loadGrid(text); } } catch { statusEl.textContent = '클립보드 접근을 허용한 뒤 다시 시도하세요. Ctrl+V도 사용할 수 있습니다.'; } });
+render();
