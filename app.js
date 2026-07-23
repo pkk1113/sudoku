@@ -68,7 +68,7 @@ function findGridLines(canvas) {
   const columns = collect(true), rows = collect(false);
   return columns && rows ? { columns, rows } : null;
 }
-async function recognizeFixedDigits(file, initialWords = []) {
+async function recognizeFixedDigits(file, worker, initialWords = []) {
   const bitmap = await createImageBitmap(file), source = document.createElement('canvas'); source.width = bitmap.width; source.height = bitmap.height; source.getContext('2d').drawImage(bitmap, 0, 0);
   const grid = findGridLines(source); if (!grid) throw new Error('9×9 격자를 찾지 못했습니다');
   const cells = Array(81).fill('.'), originalCellHeight = (grid.rows[9] - grid.rows[0]) / 9;
@@ -93,10 +93,12 @@ async function recognizeImage(file) {
     worker = await createWorker('eng', 1, { workerPath: new URL('ocr/worker.min.js', document.baseURI).href, corePath: new URL('ocr/core', document.baseURI).href, langPath: new URL('ocr/lang', document.baseURI).href, workerBlobURL: false, logger: message => { if (message.status === 'recognizing text') statusEl.textContent = `숫자 인식 중… ${Math.round(message.progress * 100)}%`; } });
     const { data: { text, words } } = await worker.recognize(preparedImage || file, {}, { tessedit_char_whitelist: '0123456789.' });
     document.querySelector('#gridInput').value = text;
-    if (!loadGrid(text)) { const fixedDigits = await recognizeFixedDigits(file, words); document.querySelector('#gridInput').value = fixedDigits; if (!loadGrid(fixedDigits)) statusEl.textContent = '격자에서 숫자 위치를 정리하지 못했습니다. 퍼즐 부분만 잘라 붙여넣어 주세요.'; }
+    if (!loadGrid(text)) { const fixedDigits = await recognizeFixedDigits(file, worker, words); document.querySelector('#gridInput').value = fixedDigits; if (!loadGrid(fixedDigits)) statusEl.textContent = '격자에서 숫자 위치를 정리하지 못했습니다. 퍼즐 부분만 잘라 붙여넣어 주세요.'; }
   } catch (error) { statusEl.textContent = `이미지 인식에 실패했습니다. (${error.message || '알 수 없는 오류'})`; }
   finally { if (worker) await worker.terminate(); }
 }
 document.addEventListener('paste', event => { const image = [...event.clipboardData.items].find(item => item.type.startsWith('image/')); if (image) { event.preventDefault(); recognizeImage(image.getAsFile()); return; } const text = event.clipboardData.getData('text/plain'); if (text && document.activeElement?.tagName !== 'TEXTAREA') { event.preventDefault(); document.querySelector('#gridInput').value = text; loadGrid(text); } });
 document.querySelector('#pasteButton').addEventListener('click', async () => { try { const items = await navigator.clipboard.read(); const image = items.flatMap(item => item.types.filter(type => type.startsWith('image/')).map(type => ({ item, type })))[0]; if (image) recognizeImage(await image.item.getType(image.type)); else { const text = await navigator.clipboard.readText(); document.querySelector('#gridInput').value = text; loadGrid(text); } } catch { statusEl.textContent = '클립보드 접근을 허용한 뒤 다시 시도하세요. Ctrl+V도 사용할 수 있습니다.'; } });
+document.querySelector('#imageButton').addEventListener('click', () => document.querySelector('#imageInput').click());
+document.querySelector('#imageInput').addEventListener('change', event => { const [file] = event.target.files; if (file) recognizeImage(file); event.target.value = ''; });
 render();
