@@ -6,6 +6,7 @@ header { display:flex; justify-content:space-between; align-items:flex-start; ga
 h1 { margin:0; font-size:clamp(1.7rem, 4vw, 2.4rem); } p { line-height:1.55; } header p { margin: 6px 0 0; color:#64748b; }
 button { border: 0; border-radius: 9px; padding: 10px 14px; background: #2563eb; color:white; font: inherit; font-weight: 700; cursor:pointer; } button:hover { filter:brightness(.94); } button.quiet { background:#e2e8f0; color:#334155; }
 .actions, .import-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.actions button.active { background:#f97316; color:white; }
 .import-panel { background:white; border-radius:14px; box-shadow:0 2px 10px #0f172a12; padding:18px; margin:26px 0; }
 label { display:block; font-weight:800; margin-bottom:8px; } textarea { width:100%; resize:vertical; border:1px solid #cbd5e1; border-radius:8px; padding:10px; font: .95rem ui-monospace, monospace; }
 .import-actions { margin-top:10px; } #importStatus { font-size:.9rem; color:#475569; } small { display:block; color:#64748b; margin-top:10px; }

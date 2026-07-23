@@ -3,6 +3,7 @@ import { createWorker } from 'tesseract.js';
 const board = Array.from({ length: 81 }, () => ({ value: null, given: false, notes: new Set() }));
 let selected = 0;
 let mode = 'value';
+let editingGivens = false;
 const boardEl = document.querySelector('#board');
 const statusEl = document.querySelector('#importStatus');
 
@@ -33,16 +34,16 @@ function render() {
     el.addEventListener('click', () => { selected = index; render(); }); boardEl.append(el);
   });
   const cell = board[selected];
-  document.querySelector('#selectionHint').textContent = cell.given ? '고정된 숫자입니다' : `${Math.floor(selected / 9) + 1}행 ${selected % 9 + 1}열 · ${mode === 'value' ? '확정 숫자 입력' : '후보수 토글'}`;
+  document.querySelector('#selectionHint').textContent = cell.given && !editingGivens ? '고정된 숫자입니다' : `${Math.floor(selected / 9) + 1}행 ${selected % 9 + 1}열 · ${editingGivens ? '인식 숫자 수정 중' : mode === 'value' ? '확정 숫자 입력' : '후보수 토글'}`;
   document.querySelector('#valueMode').classList.toggle('active', mode === 'value'); document.querySelector('#noteMode').classList.toggle('active', mode === 'note');
 }
 function enter(digit) {
-  const cell = board[selected]; if (cell.given) return;
+  const cell = board[selected]; if (cell.given && !editingGivens) return;
   if (mode === 'note') { if (!cell.value) cell.notes.has(digit) ? cell.notes.delete(digit) : cell.notes.add(digit); }
-  else { cell.value = digit; cell.notes.clear(); peers(selected).forEach(i => board[i].notes.delete(digit)); }
+  else { cell.value = digit; cell.notes.clear(); if (editingGivens) fillCandidates(); else peers(selected).forEach(i => board[i].notes.delete(digit)); }
   render();
 }
-function erase() { const cell = board[selected]; if (cell.given) return; cell.value = null; cell.notes.clear(); render(); }
+function erase() { const cell = board[selected]; if (cell.given && !editingGivens) return; cell.value = null; cell.notes.clear(); if (editingGivens) { cell.given = false; fillCandidates(); } render(); }
 function loadGrid(raw) {
   const digits = raw.replace(/[Oo]/g, '0').match(/[0-9.]/g) || [];
   if (digits.length !== 81) { statusEl.textContent = `숫자/빈칸이 ${digits.length}개입니다. 81개가 필요합니다.`; return false; }
@@ -50,6 +51,7 @@ function loadGrid(raw) {
 }
 document.querySelector('#loadTextButton').addEventListener('click', () => loadGrid(document.querySelector('#gridInput').value));
 document.querySelector('#clearButton').addEventListener('click', () => { board.forEach((_, i) => board[i] = { value:null, given:false, notes:new Set() }); selected = 0; statusEl.textContent = '초기화했습니다.'; render(); });
+document.querySelector('#reviewButton').addEventListener('click', () => { editingGivens = !editingGivens; document.querySelector('#reviewButton').classList.toggle('active', editingGivens); document.querySelector('#reviewButton').textContent = editingGivens ? '수정 완료' : '인식 숫자 수정'; statusEl.textContent = editingGivens ? '잘못 인식된 고정 숫자를 선택해 덮어쓰거나 지울 수 있습니다.' : '인식 숫자 수정을 마쳤습니다.'; render(); });
 document.querySelector('#valueMode').addEventListener('click', () => { mode = 'value'; render(); }); document.querySelector('#noteMode').addEventListener('click', () => { mode = 'note'; render(); });
 document.querySelectorAll('[data-digit]').forEach(button => button.addEventListener('click', () => enter(+button.dataset.digit)));
 document.querySelector('#eraseButton').addEventListener('click', erase);
