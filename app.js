@@ -4,6 +4,12 @@ const board = Array.from({ length: 81 }, () => ({ value: null, given: false, not
 let selected = 0;
 let mode = 'value';
 let editingGivens = false;
+const cloneBoard = source => source.map(cell => ({ value: cell.value, given: cell.given, notes: new Set(cell.notes) }));
+let baseState = cloneBoard(board);
+let undoState = null;
+function restoreBoard(snapshot) { board.splice(0, board.length, ...cloneBoard(snapshot)); }
+function captureUndo() { undoState = cloneBoard(board); }
+function setBaseState() { baseState = cloneBoard(board); undoState = null; }
 const boardEl = document.querySelector('#board');
 const statusEl = document.querySelector('#importStatus');
 
@@ -40,7 +46,7 @@ function render() {
   if (selectedValue) board.forEach((cell, index) => { if (cell.value === selectedValue) { highlighted.add(index); peers(index).forEach(peer => highlighted.add(peer)); } });
   board.forEach((cell, index) => {
     const related = highlighted.has(index);
-    const el = document.createElement('button'); el.type = 'button'; el.className = `cell${cell.given ? ' given' : ''}${related ? ' related' : ''}${index === selected ? ' selected' : ''}${conflicts(index) ? ' conflict' : ''}`;
+    const el = document.createElement('button'); el.type = 'button'; el.className = `cell${cell.given ? ' given' : ''}${related ? ' related' : ''}${index === selected ? ' selected' : ''}${index === selected && mode === 'note' && !cell.value ? ' note-active' : ''}${conflicts(index) ? ' conflict' : ''}`;
     el.setAttribute('role', 'gridcell'); el.setAttribute('aria-label', `${Math.floor(index / 9) + 1}행 ${index % 9 + 1}열`);
     if (cell.value) el.textContent = cell.value;
     else { const notes = document.createElement('div'); notes.className = 'notes'; for (const n of [7, 8, 9, 4, 5, 6, 1, 2, 3]) { const note = document.createElement('span'); note.className = 'note'; note.textContent = cell.notes.has(n) ? n : ''; notes.append(note); } el.append(notes); }
@@ -52,24 +58,27 @@ function render() {
 }
 function enter(digit) {
   const cell = board[selected]; if (cell.given && !editingGivens) return;
+  captureUndo();
   if (mode === 'note') { if (!cell.value) cell.notes.has(digit) ? cell.notes.delete(digit) : cell.notes.add(digit); }
   else { cell.value = digit; cell.notes.clear(); if (editingGivens) fillCandidates(); else peers(selected).forEach(i => board[i].notes.delete(digit)); }
   saveToUrl(); render();
 }
-function erase() { const cell = board[selected]; if (cell.given && !editingGivens) return; cell.value = null; cell.notes.clear(); if (editingGivens) { cell.given = false; fillCandidates(); } saveToUrl(); render(); }
+function erase() { const cell = board[selected]; if (cell.given && !editingGivens) return; captureUndo(); cell.value = null; cell.notes.clear(); if (editingGivens) { cell.given = false; fillCandidates(); } saveToUrl(); render(); }
 function loadGrid(raw) {
   const digits = raw.replace(/[Oo]/g, '0').match(/[0-9.]/g) || [];
   if (digits.length !== 81) { statusEl.textContent = `숫자/빈칸이 ${digits.length}개입니다. 81개가 필요합니다.`; return false; }
-  digits.forEach((char, i) => { board[i] = { value: /^[1-9]$/.test(char) ? +char : null, given: /^[1-9]$/.test(char), notes: new Set() }; }); fillCandidates(); selected = board.findIndex(c => !c.given); if (selected < 0) selected = 0; statusEl.textContent = '불러왔습니다. 입력된 숫자는 고정되고 후보수가 자동으로 채워졌습니다.'; saveToUrl(); render(); return true;
+  digits.forEach((char, i) => { board[i] = { value: /^[1-9]$/.test(char) ? +char : null, given: /^[1-9]$/.test(char), notes: new Set() }; }); fillCandidates(); setBaseState(); selected = board.findIndex(c => !c.given); if (selected < 0) selected = 0; statusEl.textContent = '불러왔습니다. 입력된 숫자는 고정되고 후보수가 자동으로 채워졌습니다.'; saveToUrl(); render(); return true;
 }
 document.querySelector('#loadTextButton').addEventListener('click', () => loadGrid(document.querySelector('#gridInput').value));
-document.querySelector('#clearButton').addEventListener('click', () => { board.forEach((_, i) => board[i] = { value:null, given:false, notes:new Set() }); selected = 0; history.replaceState(null, '', `${location.pathname}${location.search}`); statusEl.textContent = '초기화했습니다.'; render(); });
+document.querySelector('#clearButton').addEventListener('click', () => { board.forEach((_, i) => board[i] = { value:null, given:false, notes:new Set() }); setBaseState(); selected = 0; history.replaceState(null, '', `${location.pathname}${location.search}`); statusEl.textContent = '초기화했습니다.'; render(); });
 document.querySelector('#shareButton').addEventListener('click', async () => { saveToUrl(); try { await navigator.clipboard.writeText(location.href); statusEl.textContent = '현재 상태 링크를 복사했습니다.'; } catch { statusEl.textContent = '주소창의 링크를 직접 복사해 주세요.'; } });
+document.querySelector('#undoButton').addEventListener('click', () => { if (!undoState) return; restoreBoard(undoState); undoState = null; saveToUrl(); statusEl.textContent = '직전 입력을 취소했습니다.'; render(); });
+document.querySelector('#restartButton').addEventListener('click', () => { restoreBoard(baseState); undoState = null; selected = board.findIndex(cell => !cell.given); if (selected < 0) selected = 0; saveToUrl(); statusEl.textContent = '고정 숫자와 초기 후보수 상태로 돌아갔습니다.'; render(); });
 document.querySelector('#reviewButton').addEventListener('click', () => { editingGivens = !editingGivens; document.querySelector('#reviewButton').classList.toggle('active', editingGivens); document.querySelector('#reviewButton').textContent = editingGivens ? '수정 완료' : '인식 숫자 수정'; statusEl.textContent = editingGivens ? '잘못 인식된 고정 숫자를 선택해 덮어쓰거나 지울 수 있습니다.' : '인식 숫자 수정을 마쳤습니다.'; render(); });
 document.querySelector('#valueMode').addEventListener('click', () => { mode = 'value'; render(); }); document.querySelector('#noteMode').addEventListener('click', () => { mode = 'note'; render(); });
 document.querySelectorAll('[data-digit]').forEach(button => button.addEventListener('click', () => enter(+button.dataset.digit)));
 document.querySelector('#eraseButton').addEventListener('click', erase);
-document.addEventListener('keydown', event => { if (document.activeElement?.tagName === 'TEXTAREA') return; const k = event.key; const moves = { ArrowLeft:[0,-1], a:[0,-1], ArrowRight:[0,1], d:[0,1], ArrowUp:[-1,0], w:[-1,0], ArrowDown:[1,0], s:[1,0] }; if (k in moves) { event.preventDefault(); const [dy, dx] = moves[k], row = Math.floor(selected / 9), col = selected % 9; selected = ((row + dy + 9) % 9) * 9 + ((col + dx + 9) % 9); render(); } else if (/^[1-9]$/.test(k)) { event.preventDefault(); enter(+k); } else if (k === 'Backspace' || k === 'Delete') { event.preventDefault(); erase(); } else if (k === 'q') { mode = mode === 'value' ? 'note' : 'value'; render(); } });
+document.addEventListener('keydown', event => { if (document.activeElement?.tagName === 'TEXTAREA') return; const k = event.key; const moves = { ArrowLeft:[0,-1], a:[0,-1], ArrowRight:[0,1], d:[0,1], ArrowUp:[-1,0], w:[-1,0], ArrowDown:[1,0], s:[1,0] }; if ((event.ctrlKey || event.metaKey) && k.toLowerCase() === 'z') { event.preventDefault(); document.querySelector('#undoButton').click(); } else if (k in moves) { event.preventDefault(); const [dy, dx] = moves[k], row = Math.floor(selected / 9), col = selected % 9; selected = ((row + dy + 9) % 9) * 9 + ((col + dx + 9) % 9); render(); } else if (/^[1-9]$/.test(k)) { event.preventDefault(); enter(+k); } else if (k === 'Backspace' || k === 'Delete') { event.preventDefault(); erase(); } else if (k === ' ') { event.preventDefault(); mode = mode === 'value' ? 'note' : 'value'; render(); } });
 function findGridLines(canvas) {
   const context = canvas.getContext('2d', { willReadFrequently: true });
   const { width, height } = canvas, pixels = context.getImageData(0, 0, width, height).data;
@@ -117,5 +126,9 @@ document.addEventListener('paste', event => { const image = [...event.clipboardD
 document.querySelector('#pasteButton').addEventListener('click', async () => { try { const items = await navigator.clipboard.read(); const image = items.flatMap(item => item.types.filter(type => type.startsWith('image/')).map(type => ({ item, type })))[0]; if (image) recognizeImage(await image.item.getType(image.type)); else { const text = await navigator.clipboard.readText(); document.querySelector('#gridInput').value = text; loadGrid(text); } } catch { statusEl.textContent = '클립보드 접근을 허용한 뒤 다시 시도하세요. Ctrl+V도 사용할 수 있습니다.'; } });
 document.querySelector('#imageButton').addEventListener('click', () => document.querySelector('#imageInput').click());
 document.querySelector('#imageInput').addEventListener('change', event => { const [file] = event.target.files; if (file) recognizeImage(file); event.target.value = ''; });
-restoreFromUrl();
+if (restoreFromUrl()) {
+  const currentState = cloneBoard(board);
+  board.forEach(cell => { if (!cell.given) { cell.value = null; cell.notes.clear(); } });
+  fillCandidates(); setBaseState(); restoreBoard(currentState);
+}
 render();
