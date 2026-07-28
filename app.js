@@ -1,10 +1,10 @@
 import { createWorker } from 'tesseract.js';
 
-const board = Array.from({ length: 81 }, () => ({ value: null, given: false, notes: new Set() }));
+const board = Array.from({ length: 81 }, () => ({ value: null, given: false, notes: new Set(), marks: new Set() }));
 let selected = 0;
 let mode = 'value';
 let editingGivens = false;
-const cloneBoard = source => source.map(cell => ({ value: cell.value, given: cell.given, notes: new Set(cell.notes) }));
+const cloneBoard = source => source.map(cell => ({ value: cell.value, given: cell.given, notes: new Set(cell.notes), marks: new Set(cell.marks || []) }));
 let baseState = cloneBoard(board);
 let undoState = null;
 function restoreBoard(snapshot) { board.splice(0, board.length, ...cloneBoard(snapshot)); }
@@ -14,14 +14,14 @@ const boardEl = document.querySelector('#board');
 const statusEl = document.querySelector('#importStatus');
 
 function saveToUrl() {
-  const state = board.map(cell => cell.given && cell.value ? `!${cell.value}` : cell.value ? String(cell.value) : cell.notes.size ? `.${[...cell.notes].sort((a, b) => a - b).join('')}` : '.').join(',');
+  const state = board.map(cell => { const core = cell.given && cell.value ? `!${cell.value}` : cell.value ? String(cell.value) : cell.notes.size ? `.${[...cell.notes].sort((a, b) => a - b).join('')}` : '.'; const marks = ['r', 'g'].filter(mark => cell.marks?.has(mark)).join(''); return `${core}${marks ? `~${marks}` : ''}`; }).join(',');
   const url = new URL(location.href); url.hash = `s=${state}`; history.replaceState(null, '', url);
 }
 function restoreFromUrl() {
   const match = location.hash.match(/^#s=(.*)$/); if (!match) return false;
   const cells = decodeURIComponent(match[1]).split(',');
-  if (cells.length !== 81 || cells.some(cell => !/^(?:![1-9]|[1-9]|\.[1-9]*)$/.test(cell))) return false;
-  cells.forEach((token, index) => { const given = token.startsWith('!'), value = /^[!]?\d$/.test(token) ? +token.at(-1) : null, notes = token.startsWith('.') ? new Set([...token.slice(1)].map(Number)) : new Set(); board[index] = { value, given, notes }; });
+  if (cells.length !== 81 || cells.some(cell => !/^(?:![1-9]|[1-9]|\.[1-9]*)(?:~[rg]{1,2})?$/.test(cell))) return false;
+  cells.forEach((token, index) => { const [core, marksText = ''] = token.split('~'), given = core.startsWith('!'), value = /^[!]?\d$/.test(core) ? +core.at(-1) : null, notes = core.startsWith('.') ? new Set([...core.slice(1)].map(Number)) : new Set(), marks = new Set([...marksText]); board[index] = { value, given, notes, marks }; });
   selected = board.findIndex(cell => !cell.given); if (selected < 0) selected = 0;
   statusEl.textContent = '링크에 저장된 상태를 불러왔습니다.'; return true;
 }
@@ -48,7 +48,8 @@ function render() {
     const related = highlighted.has(index);
     const el = document.createElement('button'); el.type = 'button'; el.className = `cell${cell.given ? ' given' : ''}${related ? ' related' : ''}${index === selected ? ' selected' : ''}${index === selected && mode === 'note' && !cell.value ? ' note-active' : ''}${conflicts(index) ? ' conflict' : ''}`;
     el.setAttribute('role', 'gridcell'); el.setAttribute('aria-label', `${Math.floor(index / 9) + 1}행 ${index % 9 + 1}열`);
-    if (cell.value) el.textContent = cell.value;
+    if (cell.marks?.size) { const marks = document.createElement('div'); marks.className = 'marks'; if (cell.marks.has('r')) marks.innerHTML += '<span class="mark red">✓</span>'; if (cell.marks.has('g')) marks.innerHTML += '<span class="mark green">✓</span>'; el.append(marks); }
+    if (cell.value) el.append(document.createTextNode(cell.value));
     else { const notes = document.createElement('div'); notes.className = 'notes'; for (const n of [7, 8, 9, 4, 5, 6, 1, 2, 3]) { const note = document.createElement('span'); note.className = 'note'; note.textContent = cell.notes.has(n) ? n : ''; notes.append(note); } el.append(notes); }
     el.addEventListener('click', () => { selected = index; render(); }); boardEl.append(el);
   });
@@ -63,22 +64,25 @@ function enter(digit) {
   else { cell.value = digit; cell.notes.clear(); if (editingGivens) fillCandidates(); else peers(selected).forEach(i => board[i].notes.delete(digit)); }
   saveToUrl(); render();
 }
-function erase() { const cell = board[selected]; if (cell.given && !editingGivens) return; captureUndo(); cell.value = null; cell.notes.clear(); if (editingGivens) { cell.given = false; fillCandidates(); } saveToUrl(); render(); }
+function erase() { const cell = board[selected]; if (cell.given && !editingGivens && !cell.marks?.size) return; captureUndo(); cell.marks?.clear(); if (!cell.given || editingGivens) { cell.value = null; cell.notes.clear(); if (editingGivens) { cell.given = false; fillCandidates(); } } saveToUrl(); render(); }
 function loadGrid(raw) {
   const digits = raw.replace(/[Oo]/g, '0').match(/[0-9.]/g) || [];
   if (digits.length !== 81) { statusEl.textContent = `숫자/빈칸이 ${digits.length}개입니다. 81개가 필요합니다.`; return false; }
-  digits.forEach((char, i) => { board[i] = { value: /^[1-9]$/.test(char) ? +char : null, given: /^[1-9]$/.test(char), notes: new Set() }; }); fillCandidates(); setBaseState(); selected = board.findIndex(c => !c.given); if (selected < 0) selected = 0; statusEl.textContent = '불러왔습니다. 입력된 숫자는 고정되고 후보수가 자동으로 채워졌습니다.'; saveToUrl(); render(); return true;
+  digits.forEach((char, i) => { board[i] = { value: /^[1-9]$/.test(char) ? +char : null, given: /^[1-9]$/.test(char), notes: new Set(), marks: new Set() }; }); fillCandidates(); setBaseState(); selected = board.findIndex(c => !c.given); if (selected < 0) selected = 0; statusEl.textContent = '불러왔습니다. 입력된 숫자는 고정되고 후보수가 자동으로 채워졌습니다.'; saveToUrl(); render(); return true;
 }
 document.querySelector('#loadTextButton').addEventListener('click', () => loadGrid(document.querySelector('#gridInput').value));
-document.querySelector('#clearButton').addEventListener('click', () => { board.forEach((_, i) => board[i] = { value:null, given:false, notes:new Set() }); setBaseState(); selected = 0; history.replaceState(null, '', `${location.pathname}${location.search}`); statusEl.textContent = '초기화했습니다.'; render(); });
+document.querySelector('#clearButton').addEventListener('click', () => { board.forEach((_, i) => board[i] = { value:null, given:false, notes:new Set(), marks:new Set() }); setBaseState(); selected = 0; history.replaceState(null, '', `${location.pathname}${location.search}`); statusEl.textContent = '초기화했습니다.'; render(); });
 document.querySelector('#shareButton').addEventListener('click', async () => { saveToUrl(); try { await navigator.clipboard.writeText(location.href); statusEl.textContent = '현재 상태 링크를 복사했습니다.'; } catch { statusEl.textContent = '주소창의 링크를 직접 복사해 주세요.'; } });
 document.querySelector('#undoButton').addEventListener('click', () => { if (!undoState) return; restoreBoard(undoState); undoState = null; saveToUrl(); statusEl.textContent = '직전 입력을 취소했습니다.'; render(); });
 document.querySelector('#restartButton').addEventListener('click', () => { restoreBoard(baseState); undoState = null; selected = board.findIndex(cell => !cell.given); if (selected < 0) selected = 0; saveToUrl(); statusEl.textContent = '고정 숫자와 초기 후보수 상태로 돌아갔습니다.'; render(); });
 document.querySelector('#reviewButton').addEventListener('click', () => { editingGivens = !editingGivens; document.querySelector('#reviewButton').classList.toggle('active', editingGivens); document.querySelector('#reviewButton').textContent = editingGivens ? '수정 완료' : '인식 숫자 수정'; statusEl.textContent = editingGivens ? '잘못 인식된 고정 숫자를 선택해 덮어쓰거나 지울 수 있습니다.' : '인식 숫자 수정을 마쳤습니다.'; render(); });
+function toggleMark(mark) { captureUndo(); const marks = board[selected].marks ||= new Set(); marks.has(mark) ? marks.delete(mark) : marks.add(mark); saveToUrl(); render(); }
+document.querySelector('#redMarkButton').addEventListener('click', () => toggleMark('r'));
+document.querySelector('#greenMarkButton').addEventListener('click', () => toggleMark('g'));
 document.querySelector('#valueMode').addEventListener('click', () => { mode = 'value'; render(); }); document.querySelector('#noteMode').addEventListener('click', () => { mode = 'note'; render(); });
 document.querySelectorAll('[data-digit]').forEach(button => button.addEventListener('click', () => enter(+button.dataset.digit)));
 document.querySelector('#eraseButton').addEventListener('click', erase);
-document.addEventListener('keydown', event => { if (document.activeElement?.tagName === 'TEXTAREA') return; const k = event.key; const moves = { ArrowLeft:[0,-1], a:[0,-1], ArrowRight:[0,1], d:[0,1], ArrowUp:[-1,0], w:[-1,0], ArrowDown:[1,0], s:[1,0] }; if ((event.ctrlKey || event.metaKey) && k.toLowerCase() === 'z') { event.preventDefault(); document.querySelector('#undoButton').click(); } else if (k in moves) { event.preventDefault(); const [dy, dx] = moves[k], row = Math.floor(selected / 9), col = selected % 9; selected = ((row + dy + 9) % 9) * 9 + ((col + dx + 9) % 9); render(); } else if (/^[1-9]$/.test(k)) { event.preventDefault(); enter(+k); } else if (k === 'Backspace' || k === 'Delete') { event.preventDefault(); erase(); } else if (k === ' ') { event.preventDefault(); mode = mode === 'value' ? 'note' : 'value'; render(); } });
+document.addEventListener('keydown', event => { if (document.activeElement?.tagName === 'TEXTAREA') return; const k = event.key; const moves = { ArrowLeft:[0,-1], a:[0,-1], ArrowRight:[0,1], d:[0,1], ArrowUp:[-1,0], w:[-1,0], ArrowDown:[1,0], s:[1,0] }; if ((event.ctrlKey || event.metaKey) && k.toLowerCase() === 'z') { event.preventDefault(); document.querySelector('#undoButton').click(); } else if (k in moves) { event.preventDefault(); const [dy, dx] = moves[k], row = Math.floor(selected / 9), col = selected % 9; selected = ((row + dy + 9) % 9) * 9 + ((col + dx + 9) % 9); render(); } else if (/^[1-9]$/.test(k)) { event.preventDefault(); enter(+k); } else if (k === 'Backspace' || k === 'Delete') { event.preventDefault(); erase(); } else if (k === ' ') { event.preventDefault(); mode = mode === 'value' ? 'note' : 'value'; render(); } else if (k.toLowerCase() === 'q') { event.preventDefault(); toggleMark('r'); } else if (k.toLowerCase() === 'e') { event.preventDefault(); toggleMark('g'); } });
 function findGridLines(canvas) {
   const context = canvas.getContext('2d', { willReadFrequently: true });
   const { width, height } = canvas, pixels = context.getImageData(0, 0, width, height).data;
@@ -128,7 +132,7 @@ document.querySelector('#imageButton').addEventListener('click', () => document.
 document.querySelector('#imageInput').addEventListener('change', event => { const [file] = event.target.files; if (file) recognizeImage(file); event.target.value = ''; });
 if (restoreFromUrl()) {
   const currentState = cloneBoard(board);
-  board.forEach(cell => { if (!cell.given) { cell.value = null; cell.notes.clear(); } });
+  board.forEach(cell => { cell.marks?.clear(); if (!cell.given) { cell.value = null; cell.notes.clear(); } });
   fillCandidates(); setBaseState(); restoreBoard(currentState);
 }
 render();
