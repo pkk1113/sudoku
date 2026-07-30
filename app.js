@@ -42,7 +42,7 @@ function fillCandidates() {
 }
 function render() {
   boardEl.replaceChildren();
-  const selectedValue = board[selected].value;
+  const selectedValue = board[selected]?.value;
   const highlighted = new Set();
   if (selectedValue) board.forEach((cell, index) => { if (cell.value === selectedValue) { highlighted.add(index); peers(index).forEach(peer => highlighted.add(peer)); } });
   board.forEach((cell, index) => {
@@ -55,18 +55,18 @@ function render() {
     el.addEventListener('click', () => { selected = index; render(); }); boardEl.append(el);
   });
   const cell = board[selected];
-  document.querySelector('#selectionHint').textContent = cell.given && !editingGivens ? '고정된 숫자입니다' : `${Math.floor(selected / 9) + 1}행 ${selected % 9 + 1}열 · ${editingGivens ? '인식 숫자 수정 중' : mode === 'value' ? '확정 숫자 입력' : '후보수 토글'}`;
+  document.querySelector('#selectionHint').textContent = !cell ? '칸을 선택하세요' : cell.given && !editingGivens ? '고정된 숫자입니다' : `${Math.floor(selected / 9) + 1}행 ${selected % 9 + 1}열 · ${editingGivens ? '인식 숫자 수정 중' : mode === 'value' ? '확정 숫자 입력' : '후보수 토글'}`;
   document.querySelector('#valueMode').classList.toggle('active', mode === 'value'); document.querySelector('#noteMode').classList.toggle('active', mode === 'note');
   document.querySelectorAll('[data-candidate-filter]').forEach(button => button.classList.toggle('active', +button.dataset.candidateFilter === highlightedCandidate));
 }
 function enter(digit) {
-  const cell = board[selected]; if (cell.given && !editingGivens) return;
+  const cell = board[selected]; if (!cell || (cell.given && !editingGivens)) return;
   captureUndo();
   if (mode === 'note') { if (!cell.value) cell.notes.has(digit) ? cell.notes.delete(digit) : cell.notes.add(digit); }
   else { cell.value = digit; cell.notes.clear(); if (editingGivens) { cell.given = true; fillCandidates(); } else peers(selected).forEach(i => board[i].notes.delete(digit)); }
   saveToUrl(); render();
 }
-function erase() { const cell = board[selected]; if (cell.given && !editingGivens && !cell.marks?.size) return; captureUndo(); cell.marks?.clear(); if (!cell.given || editingGivens) { cell.value = null; cell.notes.clear(); if (editingGivens) { cell.given = false; fillCandidates(); } } saveToUrl(); render(); }
+function erase() { const cell = board[selected]; if (!cell || (cell.given && !editingGivens && !cell.marks?.size)) return; captureUndo(); cell.marks?.clear(); if (!cell.given || editingGivens) { cell.value = null; cell.notes.clear(); if (editingGivens) { cell.given = false; fillCandidates(); } } saveToUrl(); render(); }
 function loadGrid(raw) {
   const digits = raw.replace(/[Oo]/g, '0').match(/[0-9.]/g) || [];
   if (digits.length !== 81) { statusEl.textContent = `숫자/빈칸이 ${digits.length}개입니다. 81개가 필요합니다.`; return false; }
@@ -78,7 +78,7 @@ document.querySelector('#shareButton').addEventListener('click', async () => { s
 document.querySelector('#undoButton').addEventListener('click', () => { if (!undoState) return; restoreBoard(undoState); undoState = null; saveToUrl(); statusEl.textContent = '직전 입력을 취소했습니다.'; render(); });
 document.querySelector('#restartButton').addEventListener('click', () => { restoreBoard(baseState); undoState = null; selected = board.findIndex(cell => !cell.given); if (selected < 0) selected = 0; saveToUrl(); statusEl.textContent = '고정 숫자와 초기 후보수 상태로 돌아갔습니다.'; render(); });
 document.querySelector('#reviewButton').addEventListener('click', () => { editingGivens = !editingGivens; document.querySelector('#reviewButton').classList.toggle('active', editingGivens); document.querySelector('#reviewButton').textContent = editingGivens ? '수정 완료' : '인식 숫자 수정'; statusEl.textContent = editingGivens ? '잘못 인식된 고정 숫자를 선택해 덮어쓰거나 지울 수 있습니다.' : '인식 숫자 수정을 마쳤습니다.'; render(); });
-function toggleMark(mark) { captureUndo(); const marks = board[selected].marks ||= new Set(); marks.has(mark) ? marks.delete(mark) : marks.add(mark); saveToUrl(); render(); }
+function toggleMark(mark) { if (selected < 0) return; captureUndo(); const marks = board[selected].marks ||= new Set(); marks.has(mark) ? marks.delete(mark) : marks.add(mark); saveToUrl(); render(); }
 function toggleCandidateHighlight(digit) { highlightedCandidate = highlightedCandidate === digit ? null : digit; render(); }
 document.querySelector('#redMarkButton').addEventListener('click', () => toggleMark('r'));
 document.querySelector('#greenMarkButton').addEventListener('click', () => toggleMark('g'));
@@ -86,7 +86,8 @@ document.querySelector('#valueMode').addEventListener('click', () => { mode = 'v
 document.querySelectorAll('[data-digit]').forEach(button => button.addEventListener('click', () => enter(+button.dataset.digit)));
 document.querySelectorAll('[data-candidate-filter]').forEach(button => button.addEventListener('click', () => toggleCandidateHighlight(+button.dataset.candidateFilter)));
 document.querySelector('#eraseButton').addEventListener('click', erase);
-document.addEventListener('keydown', event => { if (document.activeElement?.tagName === 'TEXTAREA') return; const k = event.key; const moves = { ArrowLeft:[0,-1], a:[0,-1], ArrowRight:[0,1], d:[0,1], ArrowUp:[-1,0], w:[-1,0], ArrowDown:[1,0], s:[1,0] }; if ((event.ctrlKey || event.metaKey) && k.toLowerCase() === 'z') { event.preventDefault(); document.querySelector('#undoButton').click(); } else if (k in moves) { event.preventDefault(); const [dy, dx] = moves[k], row = Math.floor(selected / 9), col = selected % 9; selected = ((row + dy + 9) % 9) * 9 + ((col + dx + 9) % 9); render(); } else if (event.shiftKey && /^[1-9]$/.test(k)) { event.preventDefault(); toggleCandidateHighlight(+k); } else if (/^[1-9]$/.test(k)) { event.preventDefault(); enter(+k); } else if (k === 'Backspace' || k === 'Delete') { event.preventDefault(); erase(); } else if (k === ' ') { event.preventDefault(); mode = mode === 'value' ? 'note' : 'value'; render(); } else if (k.toLowerCase() === 'q') { event.preventDefault(); toggleMark('r'); } else if (k.toLowerCase() === 'e') { event.preventDefault(); toggleMark('g'); } });
+document.addEventListener('click', event => { if (event.target.closest('button, textarea, input')) return; if (selected !== -1) { selected = -1; render(); } });
+document.addEventListener('keydown', event => { if (document.activeElement?.tagName === 'TEXTAREA') return; const k = event.key; const shiftDigit = event.shiftKey && event.code.match(/^(?:Digit|Numpad)([1-9])$/); const moves = { ArrowLeft:[0,-1], a:[0,-1], ArrowRight:[0,1], d:[0,1], ArrowUp:[-1,0], w:[-1,0], ArrowDown:[1,0], s:[1,0] }; if ((event.ctrlKey || event.metaKey) && k.toLowerCase() === 'z') { event.preventDefault(); document.querySelector('#undoButton').click(); } else if (k in moves) { event.preventDefault(); if (selected < 0) selected = 0; else { const [dy, dx] = moves[k], row = Math.floor(selected / 9), col = selected % 9; selected = ((row + dy + 9) % 9) * 9 + ((col + dx + 9) % 9); } render(); } else if (shiftDigit) { event.preventDefault(); toggleCandidateHighlight(+shiftDigit[1]); } else if (/^[1-9]$/.test(k)) { event.preventDefault(); enter(+k); } else if (k === 'Backspace' || k === 'Delete') { event.preventDefault(); erase(); } else if (k === ' ') { event.preventDefault(); mode = mode === 'value' ? 'note' : 'value'; render(); } else if (k.toLowerCase() === 'q') { event.preventDefault(); toggleMark('r'); } else if (k.toLowerCase() === 'e') { event.preventDefault(); toggleMark('g'); } });
 function findGridLines(canvas) {
   const context = canvas.getContext('2d', { willReadFrequently: true });
   const { width, height } = canvas, pixels = context.getImageData(0, 0, width, height).data;
