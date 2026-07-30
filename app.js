@@ -63,7 +63,7 @@ function enter(digit) {
   const cell = board[selected]; if (cell.given && !editingGivens) return;
   captureUndo();
   if (mode === 'note') { if (!cell.value) cell.notes.has(digit) ? cell.notes.delete(digit) : cell.notes.add(digit); }
-  else { cell.value = digit; cell.notes.clear(); if (editingGivens) fillCandidates(); else peers(selected).forEach(i => board[i].notes.delete(digit)); }
+  else { cell.value = digit; cell.notes.clear(); if (editingGivens) { cell.given = true; fillCandidates(); } else peers(selected).forEach(i => board[i].notes.delete(digit)); }
   saveToUrl(); render();
 }
 function erase() { const cell = board[selected]; if (cell.given && !editingGivens && !cell.marks?.size) return; captureUndo(); cell.marks?.clear(); if (!cell.given || editingGivens) { cell.value = null; cell.notes.clear(); if (editingGivens) { cell.given = false; fillCandidates(); } } saveToUrl(); render(); }
